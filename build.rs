@@ -16,13 +16,15 @@ fn main() {
     if target_os == "windows" && icon.exists() {
         if cfg!(windows) {
             compile(None);
-        } else if let Some(windres) = find_windres() {
-            compile(Some(windres));
+        } else if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu") {
+            match find_windres() {
+                Some(windres) => compile(Some(windres)),
+                None => skip_resources("no windres found (install mingw-w64)"),
+            }
+        } else if has_msvc_rc() {
+            compile(None);
         } else {
-            println!(
-                "cargo:warning=no windres found - building without the embedded icon \
-                 (install mingw-w64 to embed it)"
-            );
+            skip_resources("no llvm-rc found on this host (install LLVM or set RC_PATH)");
         }
     }
 
@@ -41,6 +43,31 @@ fn compile(windres: Option<String>) {
     resource
         .compile()
         .expect("failed to compile Windows resources (is rc.exe / windres installed?)");
+}
+
+/// A bare `cargo check --target x86_64-pc-windows-msvc` on a non-Windows
+/// host has no resource compiler; type-checking must still work (the icon
+/// is only needed for real builds).
+fn skip_resources(reason: &str) {
+    println!(
+        "cargo:warning={reason} - building without the embedded icon \
+         (fine for cargo check; real releases run on Windows with rc.exe)"
+    );
+}
+
+/// Can winresource's MSVC path find a resource compiler on this host? It
+/// honours RC_PATH and otherwise looks for llvm-rc on Unix; probing by
+/// spawn (not exit status) separates "missing" from "installed".
+fn has_msvc_rc() -> bool {
+    if std::env::var_os("RC_PATH").is_some_and(|path| !path.is_empty()) {
+        return true;
+    }
+    Command::new("llvm-rc")
+        .arg("/?")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok()
 }
 
 /// Locate a usable windres for cross-builds: $WINDRES, then the mingw-w64
