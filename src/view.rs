@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use tao::dpi::{LogicalSize, PhysicalSize, Size};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tao::platform::windows::WindowExtWindows;
 use tao::window::WindowBuilder;
 use wry::{http, DragDropEvent, WebView, WebViewBuilder, WebViewBuilderExtWindows};
 
@@ -322,6 +323,10 @@ pub fn run(file: Option<PathBuf>) {
     // Set by ipc when the shell must show the close prompt (the handler
     // cannot reach the webview directly).
     let show_close_prompt = Rc::new(Cell::new(false));
+    // Set by ipc when the Open button / Ctrl+O asked for the native file
+    // picker. The dialog is modal, so it runs in MainEventsCleared (never
+    // inside WebView2's ipc callback).
+    let open_file_requested = Rc::new(Cell::new(false));
     // Set by ipc when the toast must switch to progress mode (same reason).
     let show_update_progress = Rc::new(Cell::new(false));
     // Set by ipc when a theme/palette change was persisted: the window
@@ -387,6 +392,7 @@ pub fn run(file: Option<PathBuf>) {
     let ipc_gen = gen.clone();
     let ipc_update_on_exit = update_on_exit.clone();
     let ipc_show_close_prompt = show_close_prompt.clone();
+    let ipc_open_file = open_file_requested.clone();
     let ipc_update_ui = show_update_progress.clone();
     let ipc_installer = Arc::clone(&installer);
     let ipc_clipboard_reply = Arc::clone(&clipboard_reply);
@@ -513,6 +519,7 @@ pub fn run(file: Option<PathBuf>) {
                 }
             }
             ipc::Message::CancelExit => ipc_update_on_exit.set(false),
+            ipc::Message::OpenFile => ipc_open_file.set(true),
             ipc::Message::Setting { name, value } => {
                 // Validate before persisting; map to the registry value
                 // name. The font accepts "" (back to the default stacks)
@@ -798,6 +805,17 @@ pub fn run(file: Option<PathBuf>) {
                 if show_close_prompt.replace(false) {
                     eval_script(&webview, "pound.setClosePrompt(true);".to_owned());
                 }
+                // Ctrl+O / the toolbar's Open: pick a file, then load it
+                // through the same worker path as drag-and-drop. With a
+                // dirty buffer, ask before the load would replace it.
+                if open_file_requested.replace(false) {
+                    let current = shared.borrow().document_path();
+                    if let Some(path) = choose_file(&window, current.as_deref()) {
+                        if !shared.borrow().is_dirty() || confirm_discard(&window) {
+                            request_open(&jobs, &gen, &open_in_flight, path, false);
+                        }
+                    }
+                }
                 // A theme/palette change was persisted: follow it with the
                 // pre-paint colors so closing the app never flashes the
                 // startup theme. Settings are re-read fresh (the ipc
@@ -977,6 +995,89 @@ fn handle_navigation(
         }
         LinkAction::Stay => true,
     }
+}
+
+/// Show the native Open dialog (the toolbar's Open / Ctrl+O), starting
+/// in the current document's directory. `None` when the user cancels.
+fn choose_file(window: &tao::window::Window, current: Option<&Path>) -> Option<PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST,
+        OPENFILENAMEW,
+    };
+
+    // Display-name / pattern pairs, double-NUL terminated. Keep this list
+    // in step with the file types Pound renders (`model::FileType`):
+    // markdown, tables, highlighted config, and any other text file.
+    let filter: Vec<u16> = concat!(
+        "Supported files\0",
+        "*.md;*.markdown;*.csv;*.tsv;*.toml;*.yaml;*.yml;*.json;*.txt;*.log\0",
+        "Markdown\0*.md;*.markdown\0",
+        "Tables\0*.csv;*.tsv\0",
+        "Config files\0*.toml;*.yaml;*.yml;*.json\0",
+        "All files\0*.*\0\0",
+    )
+    .encode_utf16()
+    .collect();
+    let title: Vec<u16> = "Open file\0".encode_utf16().collect();
+    let initial_dir: Option<Vec<u16>> = current.and_then(Path::parent).map(|dir| {
+        dir.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    });
+    // 32k UTF-16 units: MAX_PATH is 260, and long paths go to 32767.
+    let mut file = vec![0u16; 32 * 1024];
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: window.hwnd() as _,
+        lpstrFilter: filter.as_ptr(),
+        nFilterIndex: 1, // "Supported files" first
+        lpstrFile: file.as_mut_ptr(),
+        nMaxFile: file.len() as u32,
+        lpstrInitialDir: initial_dir
+            .as_ref()
+            .map_or(std::ptr::null(), |dir| dir.as_ptr()),
+        lpstrTitle: title.as_ptr(),
+        // NOCHANGEDIR: the dialog must not leave the process CWD somewhere
+        // else (relative CLI paths and image bases assume the launch dir).
+        Flags: OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    // SAFETY: the struct points at buffers that outlive the modal call.
+    if unsafe { GetOpenFileNameW(&mut dialog) } == 0 {
+        return None; // Cancel (or a dialog error): nothing to open.
+    }
+    let len = file
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(file.len());
+    // from_wide preserves non-Unicode path components; from_utf16_lossy
+    // would replace unpaired surrogates with U+FFFD and break the path.
+    Some(PathBuf::from(std::ffi::OsString::from_wide(&file[..len])))
+}
+
+/// Ask before an Open replaces a dirty buffer. A native message box is the
+/// equivalent of the shell's close prompt; the load itself is destructive.
+fn confirm_discard(window: &tao::window::Window) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO,
+    };
+
+    let text: Vec<u16> = "This file has unsaved changes. Open another file and discard them?\0"
+        .encode_utf16()
+        .collect();
+    let caption: Vec<u16> = "Pound\0".encode_utf16().collect();
+    // SAFETY: both strings are NUL-terminated and live through the call.
+    let answer = unsafe {
+        MessageBoxW(
+            window.hwnd() as _,
+            text.as_ptr(),
+            caption.as_ptr(),
+            MB_YESNO | MB_ICONWARNING,
+        )
+    };
+    answer == IDYES
 }
 
 /// The window title while the initial file is still loading in the

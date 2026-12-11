@@ -87,6 +87,12 @@
     font: 11px Consolas, monospace; color: var(--muted);
     border: 1px solid var(--border); border-radius: 4px; padding: 0 4px;
   }
+  /* Narrow windows: drop the shortcut hints before the buttons start
+     wrapping/clipping (the top bar gains Open, and the minimum window is
+     560px wide). */
+  @media (max-width: 680px) {
+    #topbar kbd { display: none; }
+  }
 
   /* ---- context menu ---- */
   /* The WebView2 default menu is disabled in the builder; this stands in
@@ -514,6 +520,7 @@
 <body data-mode="markdown" class="no-doc">
   <div id="topbar">
     <button id="settings-open" type="button">Settings</button>
+    <button id="open-file" type="button">Open <kbd>Ctrl+O</kbd></button>
     <span class="spacer"></span>
     <button id="export" type="button" disabled>Export HTML <kbd>Ctrl+E</kbd></button>
     <button id="save" type="button" disabled>Save <kbd>Ctrl+S</kbd></button>
@@ -1389,6 +1396,19 @@
   document.getElementById('update-now').onclick = () => { flushEdit(); hostSend('update'); };
   document.getElementById('update-dismiss').onclick = () =>
     (updateToast.style.display = 'none');
+
+  // ---- open file ------------------------------------------------------
+  // The host shows the native picker and loads the choice through the
+  // same worker path as drag-and-drop. A just-typed buffer is flushed
+  // first, so the host's unsaved-changes check sees it.
+  const requestOpenFile = () => { flushEdit(); hostSend('open-file'); };
+  document.getElementById('open-file').onclick = requestOpenFile;
+  addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+      e.preventDefault();
+      requestOpenFile();
+    }
+  });
 
   // Tell the host this shell has parsed and pound.setContent is callable:
   // the initial content push races the page load, so the host re-sends on

@@ -36,7 +36,12 @@ the editor (a text file is its own source). Architecture is strict MVP
   hosts run `cargo test` only and cannot open the GUI.
 - Windows type-checking needs the target: `rustup target add x86_64-pc-windows-msvc`
   (a plain `cargo check --target` needs no linker; the icon is only embedded
-  in real builds). WebView2 ships with Windows 10/11.
+  in real builds, and `build.rs` skips resources when the host has no
+  `llvm-rc`/`windres`). WebView2 ships with Windows 10/11.
+- The native file picker and update check import `comdlg32.dll`,
+  `winhttp.dll` and `user32.dll` — all Windows system DLLs, listed in
+  `scripts/check_dll_imports.py`'s `SYSTEM_DLLS` — so the
+  zero-non-system-DLL release guarantee still holds.
 - **Release builds use MSVC** (CI builds on `windows-latest`; locally needs
   VS Build Tools). NEVER build releases with windows-gnu/mingw: mingw cannot
   link Microsoft's static WebView2Loader lib, so the exe imports
@@ -183,8 +188,17 @@ the editor (a text file is its own source). Architecture is strict MVP
   the `\\?\` verbatim prefix `canonicalize` adds, so users see `C:\…`).
 - JS → Rust: in-page controls navigate to `pound://dismiss-error` (error
   banner), intercepted by the navigation handler which calls presenter
-  intents. There is deliberately no Open/Reload UI: files arrive by
-  double-click, drag-and-drop or CLI, and on-disk edits auto-reload.
+  intents. **Open** (the top bar's button next to Settings, `Ctrl+O`
+  or `Cmd+O`) posts `open-file`: the host shows the native Windows picker
+  (`GetOpenFileNameW` from `comdlg32.dll`) filtered to Pound's supported
+  types plus All Files, starting in the current document's directory, and
+  loads the choice on the render worker through the same `request_open`
+  path as a drop. A dirty buffer is confirmed first with a native
+  `MessageBoxW` ("discard unsaved changes?"), so the destructive replace
+  never happens silently; the shell flushes a pending debounced edit
+  before posting, so that check sees the newest text. There is
+  deliberately no Reload UI: on-disk edits auto-reload, and files
+  otherwise arrive by the picker, double-click, drag-and-drop or CLI.
 - Links never navigate the reader (VSCode-style): the shell intercepts
   clicks in `#content` and posts `link\n<raw href>` over ipc — the raw
   href, because the browser resolves hrefs against `about:blank` and
@@ -265,14 +279,15 @@ the editor (a text file is its own source). Architecture is strict MVP
   `model.save` preserves the file's CRLF/LF style (the DOM normalizes the
   buffer to LF). **The debounce must be flushed before anything that
   acts on the buffer**: the shell's `flushEdit` posts a pending `edit`
-  first from Save (`Ctrl+S`, the button), Export, the close prompt's
-  answers and Update, which then post on the same FIFO channel — Ctrl+S
-  once wrote the file *without the last keystrokes* and the late edit
-  re-dirtied it. The clean→dirty transition posts on the leading edge
-  too, so a window closed within the 250 ms window still gets the
-  prompt (the host's dirty check would otherwise still say clean). The
-  close prompt's Enter is per-button: Tab to *Don't save* + Enter does
-  exactly that; only a bare Enter takes the default, Save.
+  first from Save (`Ctrl+S`, the button), Export, Open, the close
+  prompt's answers and Update, which then post on the same FIFO
+  channel — Ctrl+S once wrote the file *without the last keystrokes*
+  and the late edit re-dirtied it. The clean→dirty transition posts on
+  the leading edge too, so a window closed within the 250 ms window
+  still gets the prompt (the host's dirty check would otherwise still
+  say clean). The close prompt's Enter is per-button: Tab to *Don't
+  save* + Enter does exactly that; only a bare Enter takes the default,
+  Save.
 - **Export HTML** (markdown only): the top bar's Export button
   (`Ctrl+E`) posts `export-html`; `Model::export_html` renders the
   *live buffer* (unsaved edits included — an export is what you see)
@@ -447,10 +462,14 @@ Windows-target clippy).
 ## In-app updates
 
 - On start the view spawns a thread that asks the GitHub API for the latest
-  release tag (`src/update.rs` — one PowerShell `Invoke-RestMethod`, no
-  HTTP-client dependency; silent on failure) and shows a bottom-right toast
-  when newer. `is_newer` refuses anything unparseable (incl. prerelease
-  suffixes) so it can never nag about a bogus version.
+  release tag natively over WinHTTP (`src/update.rs`'s `native_http`
+  module: `WinHttpOpen`/`WinHttpConnect`/… on `winhttp.dll`, 10 s
+  timeouts, a 1 MiB body cap; silent on failure). There is no PowerShell
+  spawn and no HTTP-client crate; `parse_tag_name` is a small
+  root-object JSON scan (headless-tested) so no JSON dependency either.
+  The view shows a bottom-right toast when the tag is newer. `is_newer`
+  refuses anything unparseable (incl. prerelease suffixes) so it can
+  never nag about a bogus version.
 - The toast's **Update** posts `update` over ipc. In-place
   upgrade is possible exactly because the official installer already is
   one: the app spawns `tools/install.ps1 -Relaunch -OpenPath <file>`
@@ -461,8 +480,9 @@ Windows-target clippy).
   runs first — Save or Don't save proceed to the installer, Cancel posts
   `cancel-exit` and clears the pending update). `-OpenPath` reopens the
   previously open file after the relaunch.
-- GOTCHA: both the check and the installer are silent PowerShell spawns;
-  a failed upgrade leaves the old version running — the view acts on
+- GOTCHA: the installer is a silent PowerShell spawn (the startup check
+  is not — it uses WinHTTP in-process); a failed upgrade leaves the old
+  version running — the view acts on
   `run.finished` **and** `run.success`: a failure (download, zip,
   register — anything before the replace step) keeps the app open,
   unlocks the editor (`pound.setUpdateFailed`), clears the run so

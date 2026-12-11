@@ -1,12 +1,12 @@
 //! In-app update checks (see AGENTS.md "In-app updates").
 //!
-//! Both the version check and the upgrade reuse PowerShell instead of an
-//! HTTP/zip dependency tree: the check is one `Invoke-RestMethod` against
-//! the GitHub API, and "Update & restart" simply runs the official
-//! `tools/install.ps1` (the documented one-liner) with `-Relaunch` — the
-//! same battle-tested path a manual upgrade takes. A check that cannot
-//! reach the network just never shows a notice; an installer that fails
-//! keeps the old version running and shows why (the banner).
+//! The version check is one native WinHTTP GET against the GitHub API
+//! (`winhttp.dll`, no PowerShell spawn, no HTTP/zip crate). "Update &
+//! restart" still runs the official `tools/install.ps1` (the documented
+//! one-liner) with `-Relaunch` — the same battle-tested path a manual
+//! upgrade takes. A check that cannot reach the network just never shows
+//! a notice; an installer that fails keeps the old version running and
+//! shows why (the banner).
 
 #[cfg(windows)] // Path is used only by the Windows installer spawn below
 use std::path::Path;
@@ -80,30 +80,242 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 #[cfg(windows)]
 pub const REPO: &str = "butageek/pound";
 
+/// The release JSON is a few KB; refuse anything absurd rather than grow
+/// the body unbounded on a hostile or hung response.
+#[cfg(windows)]
+const MAX_RELEASE_BODY: usize = 1 << 20;
+
 /// The latest release tag ("v0.4.1"), or `None` offline/rate-limited.
 #[cfg(windows)]
 pub fn latest_release_tag() -> Option<String> {
-    use std::os::windows::process::CommandExt;
+    let body = native_http::https_get(
+        "api.github.com",
+        &format!("/repos/{REPO}/releases/latest"),
+        "Accept: application/vnd.github+json\r\n",
+        MAX_RELEASE_BODY,
+    )?;
+    let json = String::from_utf8(body).ok()?;
+    parse_tag_name(&json)
+        .map(|tag| tag.trim().to_owned())
+        .filter(|tag| !tag.is_empty())
+}
 
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let script = format!(
-        "(Invoke-RestMethod -Uri 'https://api.github.com/repos/{REPO}/releases/latest' \
-         -TimeoutSec 10 -Headers @{{ 'User-Agent' = 'pound' }}).tag_name"
-    );
-    let output = std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            &script,
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()?;
-    let tag = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    (output.status.success() && !tag.is_empty()).then_some(tag)
+/// Extract the root object's `"tag_name"` string from the GitHub release
+/// JSON. Hand-rolled so the binary needs no JSON crate; it understands
+/// object keys and string escapes, and a key only counts at the root
+/// object's depth (a nested `tag_name` must not win).
+fn parse_tag_name(json: &str) -> Option<String> {
+    let bytes = json.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' | b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            b'"' => {
+                let (text, next) = json_string(json, i)?;
+                i = next;
+                let mut colon = next;
+                while colon < bytes.len() && bytes[colon].is_ascii_whitespace() {
+                    colon += 1;
+                }
+                if depth == 1 && text == "tag_name" && bytes.get(colon) == Some(&b':') {
+                    let mut value = colon + 1;
+                    while value < bytes.len() && bytes[value].is_ascii_whitespace() {
+                        value += 1;
+                    }
+                    if bytes.get(value) != Some(&b'"') {
+                        return None;
+                    }
+                    return json_string(json, value).map(|(tag, _)| tag);
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// Decode the JSON string starting at `start` (which must be a quote),
+/// returning it and the index just past the closing quote.
+fn json_string(json: &str, start: usize) -> Option<(String, usize)> {
+    let bytes = json.as_bytes();
+    if bytes.get(start) != Some(&b'"') {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut i = start + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => return String::from_utf8(out).ok().map(|text| (text, i + 1)),
+            b'\\' => {
+                i += 1;
+                match *bytes.get(i)? {
+                    b'"' => out.push(b'"'),
+                    b'\\' => out.push(b'\\'),
+                    b'/' => out.push(b'/'),
+                    b'b' => out.push(0x08),
+                    b'f' => out.push(0x0c),
+                    b'n' => out.push(b'\n'),
+                    b'r' => out.push(b'\r'),
+                    b't' => out.push(b'\t'),
+                    b'u' => {
+                        let hex = json.get(i + 1..i + 5)?;
+                        let code = u32::from_str_radix(hex, 16).ok()?;
+                        // Release tags are ASCII; reject surrogates rather
+                        // than silently mangling a version string.
+                        let ch = char::from_u32(code)?;
+                        let mut buf = [0u8; 4];
+                        out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                        i += 4;
+                    }
+                    _ => return None,
+                }
+                i += 1;
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    None
+}
+
+/// Minimal HTTPS GET on WinHTTP (`winhttp.dll`, a Windows system DLL).
+/// Keeping it in-house preserves the zero-extra-dependency and
+/// zero-non-system-DLL story; the read is bounded by `max_body`.
+#[cfg(windows)]
+mod native_http {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    use windows_sys::Win32::Networking::WinHttp::{
+        WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
+        WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
+        WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
+        WINHTTP_QUERY_STATUS_CODE,
+    };
+
+    /// Own an HINTERNET and close it on every return path.
+    struct Handle(*mut c_void);
+
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: opened by WinHTTP below, closed exactly once.
+                unsafe { WinHttpCloseHandle(self.0) };
+            }
+        }
+    }
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    pub fn https_get(host: &str, path: &str, headers: &str, max_body: usize) -> Option<Vec<u8>> {
+        const TIMEOUT_MS: i32 = 10_000;
+
+        let agent = wide("pound");
+        // SAFETY: every pointer stays alive through its call (WinHTTP
+        // copies the strings it needs) and the returned handles are
+        // wrapped in Handle for unconditional cleanup.
+        let session = Handle(unsafe {
+            WinHttpOpen(
+                agent.as_ptr(),
+                WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                ptr::null(),
+                ptr::null(),
+                0,
+            )
+        });
+        if session.0.is_null() {
+            return None;
+        }
+        unsafe {
+            WinHttpSetTimeouts(session.0, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS);
+        }
+
+        let host = wide(host);
+        let connection = Handle(unsafe { WinHttpConnect(session.0, host.as_ptr(), 443, 0) });
+        if connection.0.is_null() {
+            return None;
+        }
+
+        let verb = wide("GET");
+        let object = wide(path);
+        let request = Handle(unsafe {
+            WinHttpOpenRequest(
+                connection.0,
+                verb.as_ptr(),
+                object.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                WINHTTP_FLAG_SECURE,
+            )
+        });
+        if request.0.is_null() {
+            return None;
+        }
+
+        let headers = wide(headers);
+        // u32::MAX (the Win32 (DWORD)-1 convention): the header block is
+        // NUL-terminated, so WinHTTP measures it itself.
+        let sent = unsafe {
+            WinHttpSendRequest(request.0, headers.as_ptr(), u32::MAX, ptr::null(), 0, 0, 0)
+        };
+        if sent == 0 || unsafe { WinHttpReceiveResponse(request.0, ptr::null_mut()) } == 0 {
+            return None;
+        }
+
+        let mut status = 0u32;
+        let mut status_len = std::mem::size_of::<u32>() as u32;
+        let status_ok = unsafe {
+            WinHttpQueryHeaders(
+                request.0,
+                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                ptr::null(),
+                std::ptr::addr_of_mut!(status).cast(),
+                &mut status_len,
+                ptr::null_mut(),
+            )
+        };
+        if status_ok == 0 || status != 200 {
+            return None;
+        }
+
+        let mut body = Vec::new();
+        let mut chunk = [0u8; 8192];
+        loop {
+            let mut read = 0u32;
+            let read_ok = unsafe {
+                WinHttpReadData(
+                    request.0,
+                    chunk.as_mut_ptr().cast(),
+                    chunk.len() as u32,
+                    &mut read,
+                )
+            };
+            if read_ok == 0 {
+                return None;
+            }
+            if read == 0 {
+                break; // end of body
+            }
+            if body.len() + read as usize > max_body {
+                return None;
+            }
+            body.extend_from_slice(&chunk[..read as usize]);
+        }
+        Some(body)
+    }
 }
 
 /// Build the PowerShell that runs the official installer. `open_path` is
@@ -282,5 +494,63 @@ mod tests {
         // Embedded quotes are doubled (PowerShell escaping).
         let quoted = installer_script(Some(Path::new("we\"ird.md")));
         assert!(quoted.contains("-OpenPath \"we\"\"ird.md\""));
+    }
+
+    #[test]
+    fn release_json_yields_the_root_tag_name() {
+        let json = r#"{
+            "url": "https://api.github.com/repos/butageek/pound/releases/123",
+            "assets": [{"name": "pound-0.22.0-win64.zip"}],
+            "tag_name": "v0.22.1",
+            "body": "mentions \"tag_name\" in prose"
+        }"#;
+        assert_eq!(parse_tag_name(json).as_deref(), Some("v0.22.1"));
+    }
+
+    #[test]
+    fn nested_tag_names_do_not_win() {
+        let json = r#"{"author":{"tag_name":"decoy"},"tag_name":"v0.24.0"}"#;
+        assert_eq!(parse_tag_name(json).as_deref(), Some("v0.24.0"));
+        // A nested tag_name with no root one is not the release tag.
+        assert_eq!(parse_tag_name(r#"{"author":{"tag_name":"v9.9.9"}}"#), None);
+        assert_eq!(parse_tag_name(r#"[{"tag_name":"v9.9.9"}]"#), None);
+    }
+
+    #[test]
+    fn tag_name_escapes_and_malformed_json() {
+        // Basic JSON escapes decode; GitHub tags are plain ASCII, so the
+        // parser only needs the common cases (this guards the scanner).
+        assert_eq!(
+            parse_tag_name(r#"{"tag_name":"v0.2\u002e1"}"#).as_deref(),
+            Some("v0.2.1")
+        );
+        assert_eq!(
+            parse_tag_name(r#"{"tag_name":"v1.0.0\n"}"#).as_deref(),
+            Some("v1.0.0\n")
+        );
+        // Wrong value type, missing value, truncated input, garbage.
+        assert_eq!(parse_tag_name(r#"{"tag_name":12}"#), None);
+        assert_eq!(parse_tag_name(r#"{"tag_name":}"#), None);
+        assert_eq!(parse_tag_name(r#"{"tag_name":"v1.0.0"#), None);
+        assert_eq!(parse_tag_name("not json"), None);
+        assert_eq!(parse_tag_name(""), None);
+    }
+
+    #[test]
+    fn installer_scripts_have_no_utf8_bom() {
+        // `irm ... | iex` in PowerShell 7 chokes on a BOM; commit 3e3456c
+        // fixed one that had slipped into install.ps1, so pin it here.
+        for (name, bytes) in [
+            ("install.ps1", &include_bytes!("../tools/install.ps1")[..]),
+            (
+                "uninstall.ps1",
+                &include_bytes!("../tools/uninstall.ps1")[..],
+            ),
+        ] {
+            assert!(
+                !bytes.starts_with(b"\xef\xbb\xbf"),
+                "{name} must not start with a UTF-8 BOM"
+            );
+        }
     }
 }

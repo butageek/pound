@@ -92,10 +92,12 @@ powershell -c "irm https://raw.githubusercontent.com/butageek/pound/main/tools/u
   a light and a dark palette of your choice, and one typeface + size for
   every reading and editing surface — applied live and remembered across
   starts.
-- Opens files from double-click, drag-and-drop, or the command line
-  (`pound file.md`): `.md`/`.markdown` render, `.csv`/`.tsv` open as
-  tables, `.toml`/`.yaml`/`.json` open highlighted, any other
-  text file opens in the editor.
+- Opens files from **Open** (`Ctrl+O`), double-click, drag-and-drop, or
+  the command line (`pound file.md`): `.md`/`.markdown` render,
+  `.csv`/`.tsv` open as tables, `.toml`/`.yaml`/`.json` open highlighted,
+  any other text file opens in the editor. The Open picker lists Pound's
+  supported types first (plus All Files) and asks before discarding
+  unsaved edits.
 - **Rendered view by default**, with a **Source toggle** that opens a
   side-by-side panel showing the raw markdown. Shortcut: `Ctrl+U`.
 - **Synced scrolling** — in split view, scrolling either pane scrolls the
@@ -184,6 +186,9 @@ into HTML+CSS instead of being hand-laid-out by the GUI toolkit.
 - Click **Source** (top right) or press `Ctrl+U` to toggle the side-by-side
   raw markdown panel. In split view, scrolling either pane scrolls the
   other to the matching position.
+- Press `Ctrl+O` (or click **Open**, next to Settings) to pick another file
+  without leaving Pound; any unsaved edits are confirmed before they are
+  discarded.
 - Edit the markdown in the source pane — the preview updates as you type;
   press `Ctrl+S` (or click **Save**) to write the file. `Tab` indents.
 - `Ctrl+E` (**Export HTML**) writes the open markdown file as a

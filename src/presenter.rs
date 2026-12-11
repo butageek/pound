@@ -534,6 +534,31 @@ mod tests {
     }
 
     #[test]
+    fn opening_another_file_replaces_a_dirty_document() {
+        let dir = std::env::temp_dir().join(format!("pound-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = dir.join("first.md");
+        let second = dir.join("second.md");
+        std::fs::write(&first, "# first").unwrap();
+        std::fs::write(&second, "# second").unwrap();
+
+        let mut presenter = Presenter::new(Some(&first));
+        presenter.edit_source("# first, edited");
+        assert!(presenter.is_dirty());
+
+        // Ctrl+O's view layer confirms before this call (the unsaved-changes
+        // message box); the intent itself is the same load as a drop and
+        // clears the previous buffer's dirty state.
+        presenter.open_path(&second);
+        assert_eq!(presenter.source(), "# second");
+        assert!(!presenter.is_dirty());
+        assert_eq!(
+            presenter.document_path().unwrap().file_name(),
+            Some(std::ffi::OsStr::new("second.md"))
+        );
+    }
+
+    #[test]
     fn dropped_files_prefer_markdown() {
         let dir = std::env::temp_dir().join(format!("pound-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

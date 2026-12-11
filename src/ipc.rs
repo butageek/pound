@@ -38,6 +38,9 @@ pub enum Message {
     Update,
     /// The close prompt's Cancel (clears a pending update).
     CancelExit,
+    /// Ctrl+O / the Open button: show the native file picker and load
+    /// the chosen file through the same background load as drag-and-drop.
+    OpenFile,
     /// A settings-page change: validated and persisted by the host (the
     /// shell already applied it locally). The value may contain spaces
     /// (font family names are free-form) and may be empty (back to the
@@ -105,6 +108,7 @@ pub fn parse(body: &str) -> Option<Message> {
         "exit" => Some(Message::Exit),
         "update" => Some(Message::Update),
         "cancel-exit" => Some(Message::CancelExit),
+        "open-file" => Some(Message::OpenFile),
         "clipboard-read" => Some(Message::ClipboardRead),
         _ => None,
     }
@@ -145,6 +149,7 @@ mod tests {
         assert_eq!(parse("exit"), Some(Message::Exit));
         assert_eq!(parse("update"), Some(Message::Update));
         assert_eq!(parse("cancel-exit"), Some(Message::CancelExit));
+        assert_eq!(parse("open-file"), Some(Message::OpenFile));
         assert_eq!(parse("clipboard-read"), Some(Message::ClipboardRead));
     }
 
