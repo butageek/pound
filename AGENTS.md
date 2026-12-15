@@ -188,7 +188,7 @@ the editor (a text file is its own source). Architecture is strict MVP
   the `\\?\` verbatim prefix `canonicalize` adds, so users see `C:\…`).
 - JS → Rust: in-page controls navigate to `pound://dismiss-error` (error
   banner), intercepted by the navigation handler which calls presenter
-  intents. **Open** (the top bar's button next to Settings, `Ctrl+O`
+  intents. **Open** (the hamburger menu's Open item, `Ctrl+O`
   or `Cmd+O`) posts `open-file`: the host shows the native Windows picker
   (`GetOpenFileNameW` from `comdlg32.dll`) filtered to Pound's supported
   types plus All Files, starting in the current document's directory, and
@@ -288,7 +288,7 @@ the editor (a text file is its own source). Architecture is strict MVP
   say clean). The close prompt's Enter is per-button: Tab to *Don't
   save* + Enter does exactly that; only a bare Enter takes the default,
   Save.
-- **Export HTML** (markdown only): the top bar's Export button
+- **Export HTML** (markdown only): the hamburger menu's Export HTML item
   (`Ctrl+E`) posts `export-html`; `Model::export_html` renders the
   *live buffer* (unsaved edits included — an export is what you see)
   through `export::standalone_html` and writes it next to the source
@@ -309,11 +309,12 @@ the editor (a text file is its own source). Architecture is strict MVP
   status-only (`push_status` → `pound.setStatus`) — re-sending the
   HTML would re-parse the document and re-fire every poundimg request
   for no visible change. Failures take the usual error banner.
-  Plain/CSV documents hide the button
-  (`body:not([data-mode="markdown"])` CSS, like Save/Source); with no
+  Plain/CSV documents hide the menu item
+  (`body:not([data-mode="markdown"]) #app-menu #export` CSS); with no
   document at all (the welcome screen, `body.no-doc` — ships in the
   markup so nothing flashes, dropped by `setContent` when a path
-  arrives) the whole Save/Export/Source group hides, and Ctrl+U no-ops.
+  arrives) Save/Source hide from the bar and the Export item from the
+  menu, and Ctrl+U no-ops.
 - Disk-conflict policy: unsaved edits pause auto-reload. The status bar
   shows `edited`, plus `changed on disk` when the file was modified
   externally (saving resolves it, last writer wins); a same-content mtime
@@ -324,7 +325,7 @@ the editor (a text file is its own source). Architecture is strict MVP
   used to re-appear right after each Dismiss, for as long as the file
   stayed unreadable. `Document::load` stats before it reads, so a write
   landing in between carries a newer mtime than the recorded one.
-- Themes: a **Settings** page (the top bar's leftmost button) with the
+- Themes: a **Settings** page (opened from the top-left hamburger menu) with the
   Zed-style model:
   the mode (Auto / Light / Dark) plus a palette per mode — light:
   Solarized or Catppuccin Latte; dark: One Dark or Catppuccin Mocha.
@@ -387,7 +388,13 @@ the editor (a text file is its own source). Architecture is strict MVP
   empty "More tools" submenu) is disabled via
   `with_default_context_menus(false)`. In the source editor the shell's
   menu offers Cut / Copy / Paste / Select All (Cut/Copy disabled without
-  a selection); anywhere else it stays Copy-only for selections.
+  a selection); in the rendered pane it offers Copy (with a selection)
+  and Select All. Both Select All paths — the menu item and
+  `Ctrl+A`/`Cmd+A` outside the editor — are scoped to the visible pane
+  only (`selectAllVisible`: `#content` in markdown/CSV, the textarea in
+  plain/code), never the topbar/status chrome, which also opts out via
+  `user-select: none`; native select-all inside `#source` and form
+  controls is untouched.
   Cut/insert go through `execCommand` so they stay on the editor's
   native undo stack and fire the normal input→edit round-trip. Paste is
   host-mediated — WebView2 cannot read the clipboard from JS without a

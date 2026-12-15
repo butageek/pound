@@ -106,7 +106,7 @@ powershell -c "irm https://raw.githubusercontent.com/butageek/pound/main/tools/u
   rendered preview instantly (debounced), `Ctrl+S` or the **Save** button
   writes the file back to disk. The title bar and status bar mark
   unsaved edits, and edits are never clobbered by on-disk changes.
-- **Export HTML** — `Ctrl+E` or the **Export HTML** button writes the
+- **Export HTML** — `Ctrl+E` or **Export HTML** in the top-left hamburger menu writes the
   document as a standalone web page (`notes.md` → `notes.html` right
   next to it): the same rendering, sanitized and syntax-highlighted,
   wrapped in a self-contained page with its own stylesheet (light and
@@ -186,7 +186,7 @@ into HTML+CSS instead of being hand-laid-out by the GUI toolkit.
 - Click **Source** (top right) or press `Ctrl+U` to toggle the side-by-side
   raw markdown panel. In split view, scrolling either pane scrolls the
   other to the matching position.
-- Press `Ctrl+O` (or click **Open**, next to Settings) to pick another file
+- Press `Ctrl+O` (or pick **Open** from the top-left hamburger menu) to pick another file
   without leaving Pound; any unsaved edits are confirmed before they are
   discarded.
 - Edit the markdown in the source pane — the preview updates as you type;

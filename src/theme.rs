@@ -228,6 +228,98 @@ mod tests {
         assert_eq!(Settings::default().font_size, DEFAULT_FONT_SIZE);
     }
 
+    // The shell markup tests live here (not in view.rs): the view is
+    // cfg(windows)-gated, but shell.html is platform-independent and
+    // must stay verifiable in the headless `cargo test` run — the same
+    // reason the palette values above pin the shell CSS.
+    #[test]
+    fn shell_topbar_opens_a_hamburger_app_menu() {
+        let html = include_str!("shell.html");
+        for needle in [
+            r#"id="app-menu-btn""#,
+            r#"aria-label="Menu""#,
+            r#"aria-haspopup="menu""#,
+            r#"aria-expanded="false""#,
+            r#"aria-controls="app-menu""#,
+            r#"id="app-menu""#,
+            r#"role="menu""#,
+            r#"id="open-file""#,
+            r#"id="export""#,
+            r#"id="menu-settings""#,
+            "Ctrl+O",
+            "Ctrl+E",
+        ] {
+            assert!(html.contains(needle), "shell.html is missing {needle}");
+        }
+        // Open/Export/Settings moved out of the top bar into the menu;
+        // Save and the Source toggle stay in the bar.
+        let topbar = html
+            .split(r#"<div id="topbar">"#)
+            .nth(1)
+            .expect("topbar markup")
+            .split("</div>")
+            .next()
+            .expect("topbar close tag");
+        assert!(topbar.contains(r#"id="app-menu-btn""#), "{topbar}");
+        assert!(topbar.contains(r#"id="save""#), "{topbar}");
+        assert!(topbar.contains(r#"id="source-toggle""#), "{topbar}");
+        for gone in [r#"id="open-file""#, r#"id="export""#, "Settings"] {
+            assert!(!topbar.contains(gone), "topbar still carries {gone}");
+        }
+        // The menu item carries the export visibility rule, not the bar.
+        assert!(html.contains("#app-menu #export"), "export menu item rule");
+    }
+
+    #[test]
+    fn shell_ctrl_a_selects_only_rendered_content() {
+        let html = include_str!("shell.html");
+        // Scoped select-all: the rendered pane only, via a Range over
+        // #content — never a document-wide select-all.
+        assert!(
+            html.contains("e.key.toLowerCase() === 'a'"),
+            "Ctrl+A handler"
+        );
+        assert!(html.contains("selectNodeContents(content)"), "scoped range");
+        // Chords with Alt/Shift are not select-all (Ctrl+Shift+A etc.).
+        assert!(html.contains("!e.altKey && !e.shiftKey"), "modifier guard");
+        // Image-only documents select too: emptiness is measured in
+        // rendered children, not text.
+        assert!(
+            html.contains("!content.childNodes.length"),
+            "image-only documents still select"
+        );
+        // The context menu's Select All follows the pane it opened on
+        // (the editor in markdown split view, not just plain/code).
+        assert!(
+            html.contains("ctxForEditor"),
+            "ctx select-all follows its pane"
+        );
+        assert!(
+            html.contains("e.preventDefault()"),
+            "default select-all suppressed"
+        );
+        // Chrome carries user-select: none, so even drag-selection and
+        // range sweeps cannot pick up button/status text.
+        for selector in [
+            "#topbar {",
+            "#app-menu {",
+            "#ctx-menu {",
+            "#statusbar {",
+            "#error {",
+            "#update {",
+            "#export-toast {",
+        ] {
+            let start = html
+                .find(selector)
+                .unwrap_or_else(|| panic!("missing {selector}"));
+            let block = &html[start..(start + 400).min(html.len())];
+            assert!(
+                block.contains("user-select: none"),
+                "{selector} must opt out of text selection"
+            );
+        }
+    }
+
     #[test]
     fn out_of_range_font_sizes_do_not_parse() {
         assert_eq!(parse_font_size("9.5"), None); // just below the slider

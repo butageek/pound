@@ -70,6 +70,7 @@
     position: fixed; inset: 0 0 auto 0; height: 44px; z-index: 10;
     display: flex; align-items: center; gap: 10px; padding: 0 14px;
     background: var(--bg); border-bottom: 1px solid var(--border);
+    user-select: none;
   }
   #topbar button {
     font: 13px "Segoe UI", system-ui, sans-serif; color: var(--text);
@@ -83,13 +84,39 @@
     display: flex; align-items: center; gap: 6px; font-size: 13px;
     cursor: pointer; user-select: none;
   }
-  #topbar kbd, #ctx-menu kbd {
+  #topbar kbd, #ctx-menu kbd, #app-menu kbd {
     font: 11px Consolas, monospace; color: var(--muted);
     border: 1px solid var(--border); border-radius: 4px; padding: 0 4px;
   }
+  /* The hamburger button: three bars, icon-only (its label is the
+     aria-label); it toggles the app menu below. */
+  #app-menu-btn { display: flex; align-items: center; padding: 6px 10px; }
+  #app-menu-btn .burger { display: flex; flex-direction: column; gap: 3px; }
+  #app-menu-btn .burger i {
+    display: block; width: 16px; height: 2px; border-radius: 1px;
+    background: var(--text);
+  }
+
+  /* ---- app menu (hamburger dropdown) ---- */
+  /* Same visual language as the context menu: themed surface, hover
+     rows, shortcut hints right-aligned. */
+  #app-menu {
+    display: none; position: fixed; top: 50px; left: 14px; z-index: 15;
+    min-width: 200px; padding: 4px; user-select: none;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.18);
+  }
+  #app-menu.show { display: block; }
+  #app-menu button {
+    display: flex; width: 100%; align-items: center; justify-content: space-between;
+    gap: 24px; font: 13px "Segoe UI", system-ui, sans-serif; color: var(--text);
+    background: transparent; border: 0; border-radius: 5px; padding: 6px 10px;
+    cursor: pointer; text-align: left;
+  }
+  #app-menu button:disabled { color: var(--muted); cursor: default; }
+  #app-menu button:hover:not(:disabled) { background: var(--hover); }
   /* Narrow windows: drop the shortcut hints before the buttons start
-     wrapping/clipping (the top bar gains Open, and the minimum window is
-     560px wide). */
+     wrapping/clipping (the minimum window is 560px wide). */
   @media (max-width: 680px) {
     #topbar kbd { display: none; }
   }
@@ -100,7 +127,7 @@
   #ctx-menu {
     display: none; position: fixed; z-index: 20; padding: 4px; min-width: 160px;
     background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
-    box-shadow: 0 6px 20px rgba(0,0,0,0.18);
+    box-shadow: 0 6px 20px rgba(0,0,0,0.18); user-select: none;
   }
   #ctx-menu.show { display: block; }
   #ctx-menu button {
@@ -124,6 +151,7 @@
     min-width: 320px; max-width: 440px; padding: 18px 20px 16px;
     background: var(--bg); border: 1px solid var(--border);
     border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,0.3);
+    user-select: none;
   }
   #close-prompt .dialog-title, #settings .dialog-title {
     font-size: 15px; font-weight: 600; margin-bottom: 6px;
@@ -184,7 +212,7 @@
   /* Single row, nothing wraps; setUpdating swaps the offer for progress. */
   #update {
     display: none; position: fixed; right: 12px; bottom: 38px; z-index: 25;
-    padding: 10px 14px;
+    padding: 10px 14px; user-select: none;
     background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
     box-shadow: 0 8px 24px rgba(0,0,0,0.25); font-size: 13px; white-space: nowrap;
   }
@@ -208,7 +236,7 @@
      banner): one row like the update toast, retires itself via JS. */
   #export-toast {
     display: none; position: fixed; right: 12px; bottom: 38px; z-index: 25;
-    align-items: center; gap: 10px; padding: 10px 14px;
+    align-items: center; gap: 10px; padding: 10px 14px; user-select: none;
     background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
     box-shadow: 0 8px 24px rgba(0,0,0,0.25); font-size: 13px; white-space: nowrap;
   }
@@ -225,7 +253,7 @@
     position: fixed; top: 50px; left: 50%; transform: translateX(-50%); z-index: 9;
     max-width: 70%; padding: 8px 12px; border-radius: 6px;
     background: var(--error-bg); color: var(--error-fg); font-size: 13px;
-    border: 1px solid var(--error-fg);
+    border: 1px solid var(--error-fg); user-select: none;
   }
   #error span { overflow-wrap: anywhere; }
   #error button {
@@ -269,14 +297,15 @@
   body[data-mode="csv"] #source-wrap { display: none; }
   body[data-mode="csv"] #topbar .toggle,
   body[data-mode="csv"] #topbar #save { display: none; }
-  /* Export HTML renders markdown: every other mode hides it (the JS
-     also keeps it disabled with no document open). */
-  body:not([data-mode="markdown"]) #topbar #export { display: none; }
+  /* Export HTML renders markdown: every other mode hides its menu
+     item (the JS also keeps it disabled with no document open). */
+  body:not([data-mode="markdown"]) #app-menu #export { display: none; }
   /* No document open (the welcome screen): nothing to save, export or
-     toggle yet — the document actions stay out of the bar until a file
-     arrives. The class ships in the markup so nothing flashes in
-     before the first push; setContent drops it. */
-  body.no-doc #topbar #export,
+     toggle yet — Save/Source stay out of the bar and the Export item
+     out of the menu until a file arrives. The class ships in the
+     markup so nothing flashes in before the first push; setContent
+     drops it. */
+  body.no-doc #app-menu #export,
   body.no-doc #topbar #save,
   body.no-doc #topbar .toggle { display: none; }
   /* Wide tables scroll sideways inside the rendered pane. */
@@ -519,14 +548,20 @@
 </head>
 <body data-mode="markdown" class="no-doc">
   <div id="topbar">
-    <button id="settings-open" type="button">Settings</button>
-    <button id="open-file" type="button">Open <kbd>Ctrl+O</kbd></button>
+    <button id="app-menu-btn" type="button" aria-label="Menu" title="Menu"
+            aria-haspopup="menu" aria-expanded="false" aria-controls="app-menu">
+      <span class="burger" aria-hidden="true"><i></i><i></i><i></i></span>
+    </button>
     <span class="spacer"></span>
-    <button id="export" type="button" disabled>Export HTML <kbd>Ctrl+E</kbd></button>
     <button id="save" type="button" disabled>Save <kbd>Ctrl+S</kbd></button>
     <label class="toggle">
       <input type="checkbox" id="source-toggle"> Source <kbd>Ctrl+U</kbd>
     </label>
+  </div>
+  <div id="app-menu" role="menu" aria-labelledby="app-menu-btn">
+    <button id="open-file" type="button" role="menuitem">Open <kbd>Ctrl+O</kbd></button>
+    <button id="export" type="button" role="menuitem" disabled>Export HTML <kbd>Ctrl+E</kbd></button>
+    <button id="menu-settings" type="button" role="menuitem">Settings</button>
   </div>
   <div id="error"><span></span><button id="dismiss" type="button">Dismiss</button></div>
   <div id="main">
@@ -969,8 +1004,8 @@
   }
 
   // Export HTML: the host renders the live buffer into a standalone
-  // page next to the source (markdown documents only — the button is
-  // hidden in the other modes and disabled with no document open).
+  // page next to the source (markdown documents only — the menu item
+  // is hidden in the other modes and disabled with no document open).
   const exportBtn = document.getElementById('export');
   const setExportEnabled = on => (exportBtn.disabled = !on);
   exportBtn.onclick = () => { flushEdit(); hostSend('export-html'); };
@@ -1040,6 +1075,48 @@
       flushEdit();
       if (!exportBtn.disabled) hostSend('export-html');
     }
+  });
+
+  // Select-all, scoped to the visible pane: the textarea in the
+  // editor-only modes (plain/code — #content is hidden there), the
+  // rendered #content everywhere else. A document-wide select-all
+  // would also sweep the topbar buttons and status bar, which is
+  // never what "select all" means in a reader; the chrome also opts
+  // out via user-select: none. Returns whether something was selected.
+  function selectAllVisible() {
+    const mode = document.body.dataset.mode;
+    if (mode === 'plain' || mode === 'code') {
+      sourceEl.focus();
+      sourceEl.select();
+      return true;
+    }
+    const content = document.getElementById('content');
+    // Emptiness is about having nothing rendered, not about text: an
+    // image-only document has no textContent but must still select.
+    // The hidden/empty welcome screen (no children, display: none)
+    // still declines.
+    if (!content || content.style.display === 'none' || !content.childNodes.length) return false;
+    const range = document.createRange();
+    range.selectNodeContents(content);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    return true;
+  }
+
+  // Ctrl+A/Cmd+A outside the editor and the form controls selects the
+  // rendered content; inside #source (and any input/select, or a
+  // dialog) the native select-all is left alone.
+  addEventListener('keydown', e => {
+    if (!((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a')) return;
+    const t = e.target;
+    if (t === sourceEl) return;
+    const tag = t && t.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' ||
+        (t && t.isContentEditable)) return;
+    if (t && t.closest && t.closest('#settings, #close-prompt')) return;
+    e.preventDefault();
+    selectAllVisible();
   });
 
   // Tab indents (4 spaces, matching tab-size) instead of leaving the pane;
@@ -1286,8 +1363,7 @@
 
   const settingsDialog = document.getElementById('settings');
   const hideSettings = () => (settingsDialog.style.display = 'none');
-  document.getElementById('settings-open').onclick = () =>
-    (settingsDialog.style.display = 'flex');
+  // Opening the dialog itself is the app menu's Settings item (below).
   document.getElementById('settings-close').onclick = hideSettings;
   settingsDialog.addEventListener('click', e => {
     if (e.target === settingsDialog) hideSettings(); // click on the backdrop
@@ -1298,13 +1374,49 @@
     if (settings.mode === 'auto') applyTheme();
   });
 
+  // ---- app menu (hamburger) -------------------------------------------
+  // The top-left hamburger toggles the dropdown holding Open, Export
+  // HTML and Settings (Save/Source stay in the bar). It closes on an
+  // outside click, Escape, an item click (the delegated listener
+  // below), or when the context menu or the settings dialog opens.
+  // The Ctrl+O/Ctrl+E/Ctrl+S/Ctrl+U shortcuts are registered
+  // separately and keep working whether the menu is open or closed.
+  const appMenuBtn = document.getElementById('app-menu-btn');
+  const appMenu = document.getElementById('app-menu');
+  const appMenuOpen = () => appMenu.classList.contains('show');
+  const setAppMenuOpen = open => {
+    appMenu.classList.toggle('show', open);
+    appMenuBtn.setAttribute('aria-expanded', String(open));
+  };
+  const closeAppMenu = () => setAppMenuOpen(false);
+  appMenuBtn.onclick = () => setAppMenuOpen(!appMenuOpen());
+  appMenu.addEventListener('click', closeAppMenu);
+  document.addEventListener('click', e => {
+    if (appMenuOpen() && !e.target.closest('#app-menu, #app-menu-btn')) closeAppMenu();
+  });
+  addEventListener('keydown', e => {
+    if (e.key === 'Escape' && appMenuOpen()) {
+      closeAppMenu();
+      appMenuBtn.focus();
+    }
+  });
+  document.getElementById('menu-settings').onclick = () => {
+    closeAppMenu();
+    settingsDialog.style.display = 'flex';
+  };
+
   // ---- context menu --------------------------------------------------
   // Minimal replacement for the disabled WebView2 default menu. In the
   // editor pane it offers the clipboard set (Cut/Copy/Paste/Select All,
-  // the clipboard-bound ones disabled without a selection); anywhere
-  // else it stays Copy-only, shown when something is selected.
+  // the clipboard-bound ones disabled without a selection); in the
+  // rendered pane it offers Copy (with a selection) and Select All
+  // (scoped to #content, like Ctrl+A); anywhere else it stays hidden.
   const ctxMenu = document.getElementById('ctx-menu');
   const hideCtxMenu = () => ctxMenu.classList.remove('show');
+  // Which pane the menu was opened on: Select All must follow it — in
+  // markdown split view the editor is right-clickable too, and there
+  // Select All means the textarea, not the rendered pane.
+  let ctxForEditor = false;
   // Selection text for Copy; the textarea too — form-control selections
   // are not reliably reflected in window.getSelection().
   const selectedText = () => {
@@ -1319,11 +1431,16 @@
   const ctxButton = id => document.getElementById(id);
   document.addEventListener('contextmenu', e => {
     e.preventDefault();
+    closeAppMenu();
     const editor = e.target === sourceEl;
+    ctxForEditor = editor;
+    const rendered = !editor &&
+      document.getElementById('content').contains(e.target);
     const hasSelection = selectedText().length > 0;
-    if (!editor && !hasSelection) { hideCtxMenu(); return; }
-    ['ctx-cut', 'ctx-paste', 'ctx-selectall'].forEach(id =>
+    if (!editor && !rendered && !hasSelection) { hideCtxMenu(); return; }
+    ['ctx-cut', 'ctx-paste'].forEach(id =>
       (ctxButton(id).hidden = !editor));
+    ctxButton('ctx-selectall').hidden = !(editor || rendered);
     ['ctx-cut', 'ctx-copy'].forEach(id =>
       (ctxButton(id).disabled = !hasSelection));
     ctxMenu.classList.add('show');
@@ -1353,10 +1470,18 @@
     hideCtxMenu();
     hostSend('clipboard-read');
   };
+  // Editor: select the textarea; rendered pane: select #content only
+  // (the same scoping as Ctrl+A, see selectAllVisible). The editor
+  // branch keys off where the menu was opened, not the mode: in
+  // markdown split view selectAllVisible alone would pick #content.
   ctxButton('ctx-selectall').onclick = () => {
-    sourceEl.focus();
-    sourceEl.select();
     hideCtxMenu();
+    if (ctxForEditor) {
+      sourceEl.focus();
+      sourceEl.select();
+    } else {
+      selectAllVisible();
+    }
   };
   addEventListener('click', hideCtxMenu);
   addEventListener('blur', hideCtxMenu);
